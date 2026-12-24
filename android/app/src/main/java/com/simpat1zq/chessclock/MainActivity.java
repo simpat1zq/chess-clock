@@ -3,6 +3,7 @@ package com.simpat1zq.chessclock;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -46,6 +47,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextView value, info, status, leftBox, rightBox;
     private Button updateButton;
     private FieldGraph graph;
+    private String offered;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -84,6 +86,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         super.onPause();
         sensors.unregisterListener(this);
         calSide = RockerDetector.NONE;
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        int side = detector.side();
+        buildUi();
+        applyCalibration();
+        detector.restore(side);
+        showSide();
+        if (offered != null) offerUpdate(offered);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -205,19 +217,22 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void showInfo() {
-        info.setText(String.format(Locale.US, "Vertical field · %d readings/s · %d side changes", rate, presses));
+        info.setText(String.format(Locale.US, "Swing %.0f µT in the last few seconds\n%d readings/s · %d side changes",
+                graph.swing(), rate, presses));
     }
 
     private void offerUpdate(String version) {
+        offered = version;
         updateButton.setText("Install update " + version);
         updateButton.setOnClickListener(v -> updater.install());
     }
 
     private void buildUi() {
-        int pad = dp(16);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad, pad, pad);
+        boolean wide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        int pad = dp(12);
+        LinearLayout root = column();
+        // Landscape puts the readouts beside the graph, so everything fits without scrolling.
+        LinearLayout second = wide ? column() : root;
 
         LinearLayout boxes = row();
         leftBox = text("LEFT", 28, DIM);
@@ -225,14 +240,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         for (TextView b : new TextView[]{leftBox, rightBox}) {
             b.setGravity(Gravity.CENTER);
             b.setTypeface(Typeface.DEFAULT_BOLD);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(110), 1);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(wide ? 84 : 110), 1);
             lp.setMargins(dp(4), 0, dp(4), 0);
             boxes.addView(b, lp);
         }
         root.addView(boxes);
 
         status = text("", 18, TEXT);
-        status.setPadding(0, dp(14), 0, dp(6));
+        status.setPadding(0, dp(10), 0, dp(4));
         root.addView(status);
 
         LinearLayout buttons = row();
@@ -248,19 +263,37 @@ public class MainActivity extends Activity implements SensorEventListener {
         root.addView(info);
 
         graph = new FieldGraph(this);
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, dp(180));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, dp(wide ? 200 : 180));
         gp.setMargins(0, dp(10), 0, dp(10));
-        root.addView(graph, gp);
+        second.addView(graph, gp);
 
         updateButton = button("Check for updates", v -> updater.check(true, this::offerUpdate));
-        root.addView(updateButton);
-        root.addView(text("Build " + updater.installedVersion(), 13, DIM));
+        second.addView(updateButton);
+        second.addView(text("Build " + updater.installedVersion(), 13, DIM));
+
+        LinearLayout page = wide ? row() : column();
+        page.setPadding(pad, pad, pad, pad);
+        page.setBaselineAligned(false);
+        if (wide) {
+            page.addView(root, weight());
+            LinearLayout.LayoutParams sp = weight();
+            sp.setMargins(pad, 0, 0, 0);
+            page.addView(second, sp);
+        } else {
+            page.addView(root);
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG);
         scroll.setFitsSystemWindows(true);
-        scroll.addView(root);
+        scroll.addView(page);
         setContentView(scroll);
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
     }
 
     private LinearLayout row() {

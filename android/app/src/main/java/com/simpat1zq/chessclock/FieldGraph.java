@@ -31,6 +31,17 @@ final class FieldGraph extends View {
         postInvalidateOnAnimation();
     }
 
+    /** Highest minus lowest reading on the graph. */
+    float swing() {
+        if (count == 0) return 0;
+        float lo = data[0], hi = data[0];
+        for (int i = 1; i < count; i++) {
+            lo = Math.min(lo, data[i]);
+            hi = Math.max(hi, data[i]);
+        }
+        return hi - lo;
+    }
+
     void setMarks(float l, float r) {
         left = l;
         right = r;

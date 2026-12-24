@@ -44,6 +44,8 @@ final class RockerDetector {
 
     int side() { return side; }
 
+    void restore(int s) { if (calibrated) side = s; }
+
     /** Feeds one reading. Returns true when the pressed side changed. */
     boolean update(float v, long timeNs) {
         if (!calibrated || Float.isNaN(v)) return false;
