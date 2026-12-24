@@ -30,6 +30,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Compile and test
+        run: gradle -p android compileReleaseJavaWithJavac testReleaseUnitTest
       - name: Check the signing password
         run: |
           if [ "${#SIGNING_PASSWORD}" -lt 24 ]; then
@@ -50,8 +52,8 @@ jobs:
           git add "$KEY"
           git commit -m "Add the encrypted signing key"
           git push origin HEAD:main
-      - name: Test and build
-        run: gradle -p android testReleaseUnitTest assembleRelease -PversionCode=${{ github.run_number }}
+      - name: Build the signed APK
+        run: gradle -p android assembleRelease -PversionCode=${{ github.run_number }}
       - name: Publish to the "android" release
         env:
           GH_TOKEN: ${{ github.token }}
