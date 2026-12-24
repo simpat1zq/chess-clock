@@ -1,0 +1,67 @@
+package com.simpat1zq.chessclock;
+
+/**
+ * Decides which side of the rocker is down from the vertical magnetic field.
+ * No Android classes here, so it can be unit tested.
+ */
+final class RockerDetector {
+    static final int NONE = 0, LEFT = 1, RIGHT = 2;
+
+    /** Smallest left/right difference (µT) that is worth trusting. */
+    static final float MIN_GAP = 10f;
+    /** The field must hold on the new side this long before it counts. */
+    static final long HOLD_NS = 25_000_000L;
+    /** Fraction of the half-gap around the midpoint that changes nothing. */
+    private static final float DEAD_ZONE = 0.3f;
+
+    private float left, right;
+    private boolean calibrated;
+    private int side = NONE, candidate = NONE;
+    private long candidateSince;
+
+    /** Part of the field along gravity: unchanged when the clock is turned on the table. */
+    static float vertical(float mx, float my, float mz, float gx, float gy, float gz) {
+        double g = Math.sqrt(gx * gx + gy * gy + gz * gz);
+        if (g < 1e-3) return Float.NaN;
+        return (float) ((mx * gx + my * gy + mz * gz) / g);
+    }
+
+    /** Returns false, and stays uncalibrated, if the two sides are too alike. */
+    boolean calibrate(float leftValue, float rightValue) {
+        side = candidate = NONE;
+        left = leftValue;
+        right = rightValue;
+        calibrated = Math.abs(left - right) >= MIN_GAP;
+        return calibrated;
+    }
+
+    void clear() {
+        calibrated = false;
+        side = candidate = NONE;
+    }
+
+    boolean isCalibrated() { return calibrated; }
+
+    int side() { return side; }
+
+    /** Feeds one reading. Returns true when the pressed side changed. */
+    boolean update(float v, long timeNs) {
+        if (!calibrated || Float.isNaN(v)) return false;
+        // -1 at the left reading, +1 at the right reading.
+        float pos = (v - (left + right) / 2f) / ((right - left) / 2f);
+        int now = pos < -DEAD_ZONE ? LEFT : pos > DEAD_ZONE ? RIGHT : NONE;
+        if (now == NONE || now == side) {
+            candidate = NONE;
+            return false;
+        }
+        if (now != candidate) {
+            candidate = now;
+            candidateSince = timeNs;
+            return false;
+        }
+        if (timeNs - candidateSince < HOLD_NS) return false;
+        side = now;
+        candidate = NONE;
+        return true;
+    }
+}

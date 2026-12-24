@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.simpat1zq.chessclock'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.simpat1zq.chessclock'
+        minSdk 26
+        targetSdk 34
+        versionCode((project.findProperty('versionCode') ?: '1') as int)
+        versionName "0.1.${versionCode}"
+    }
+
+    // The key file is encrypted; its password exists only as the GitHub secret
+    // SIGNING_PASSWORD. Every build must use the same key or updates won't install.
+    signingConfigs {
+        release {
+            storeFile file('signing.p12')
+            storeType 'PKCS12'
+            storePassword System.getenv('SIGNING_PASSWORD')
+            keyAlias 'chessclock'
+            keyPassword System.getenv('SIGNING_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
