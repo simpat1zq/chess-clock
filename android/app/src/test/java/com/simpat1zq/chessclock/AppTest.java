@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowSensor;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /** Plays the whole app with a made-up magnet: 700 µT with the left button down, 1700 with the right. */
 @RunWith(RobolectricTestRunner.class)
@@ -57,7 +57,7 @@ public class AppTest {
         double t = Math.toRadians(lean);
         float gy = (float) Math.sin(t), gz = (float) Math.cos(t);
         for (int i = 0; i < ms / 10; i++) {
-            ShadowLooper.idleMainLooper(Duration.ofMillis(10));
+            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS);
             long ns = android.os.SystemClock.elapsedRealtimeNanos();
             shadowOf(m).sendSensorEventToListeners(event(gravity, ns, 0, 9.81f * gy, 9.81f * gz));
             shadowOf(m).sendSensorEventToListeners(event(magnet, ns, 0, v * gy, v * gz, 0, 0, 0));
@@ -207,9 +207,9 @@ public class AppTest {
         tap("Done");
         touch(300);
         assertEquals(Game.RIGHT, game().active());
-        ShadowLooper.idleMainLooper(Duration.ofSeconds(48));
+        ShadowLooper.idleMainLooper(48, TimeUnit.SECONDS);
         shot("9-low");
-        ShadowLooper.idleMainLooper(Duration.ofSeconds(13));
+        ShadowLooper.idleMainLooper(13, TimeUnit.SECONDS);
         assertEquals(Game.RIGHT, game().flagged());
         assertTrue(shows("Right ran out of time"));
         shot("10-over");
@@ -223,7 +223,7 @@ public class AppTest {
         tap("Screen taps");
         tap("Done");
         touch(1200);
-        ShadowLooper.idleMainLooper(Duration.ofSeconds(10));
+        ShadowLooper.idleMainLooper(10, TimeUnit.SECONDS);
         app.pause().stop().destroy();
         app = Robolectric.buildActivity(MainActivity.class).setup();
         assertTrue(shows("Paused. Left is next to move."));
