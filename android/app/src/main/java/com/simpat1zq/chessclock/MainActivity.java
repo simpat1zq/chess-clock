@@ -355,6 +355,11 @@ public class MainActivity extends Activity
         root.addView(adjustBar, ap);
         bar = Ui.row(this);
         bar.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        // Its own dark backing keeps the red button visible over a red side.
+        android.graphics.drawable.GradientDrawable back = new android.graphics.drawable.GradientDrawable();
+        back.setColor(Ui.BG);
+        back.setCornerRadius(Ui.dp(this, 18));
+        bar.setBackground(back);
         FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         bp.bottomMargin = Ui.dp(this, 10);
         root.addView(bar, bp);
@@ -403,10 +408,11 @@ public class MainActivity extends Activity
                 say("Put the phone in the clock.");
                 key("Set up buttons", false, this::setUpButtons);
             } else {
-                say(name(Game.other(side)) + " moves first. Press the other button to swap and start.");
+                String up = name(Game.other(side));
+                say("Tap Start for " + up + " to move first, or press " + up + "'s button for " + name(side) + ".");
                 key("Start", true, this::startTapped);
             }
-            key(options.summary(), false, this::openSettings);
+            key("Settings: " + options.summary(), false, this::openSettings);
             if (offered != null) key("Update", false, updater::install);
         } else {
             if (state == OVER) {

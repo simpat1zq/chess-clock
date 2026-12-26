@@ -87,7 +87,7 @@ final class ButtonsPanel extends LinearLayout {
 
     void reading(float v, long t) {
         graph.add(v);
-        if (t - lastText > 200_000_000L && stage != 0) {
+        if (t - lastText > 200_000_000L && (stage == 1 || stage == 2)) {
             lastText = t;
             detail.setText(String.format(Locale.US, "Reading %.0f µT", v));
         }

@@ -77,7 +77,7 @@ final class FieldGraph extends View {
         mark.setColor(color);
         float y = y(v, mid, half);
         c.drawLine(0, y, getWidth(), y, mark);
-        c.drawText(label, 6 * dp, y - 4 * dp, mark);
+        c.drawText(label, 6 * dp, y < 18 * dp ? y + 14 * dp : y - 4 * dp, mark);
     }
 
     private float y(float v, float mid, float half) {

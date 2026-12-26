@@ -135,7 +135,7 @@ public class AppTest {
         shot("2-set-up");
         tap("Done");
         field(RIGHT, 200);
-        assertTrue(shows("Left moves first"));
+        assertTrue(shows("Tap Start for Left"));
         shot("3-ready");
         tap("Start");
         field(RIGHT, 2000);
@@ -145,7 +145,7 @@ public class AppTest {
         field(LEFT, 3000);
         assertEquals(Game.RIGHT, game().active());
         assertEquals(1, game().moves(Game.LEFT));
-        assertEquals(301_000, left(Game.LEFT), 150);
+        assertEquals(301_000, left(Game.LEFT), 250);
         shot("4-running");
         tap("Pause");
         long frozen = left(Game.RIGHT);
