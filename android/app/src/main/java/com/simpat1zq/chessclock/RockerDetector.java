@@ -9,15 +9,17 @@ final class RockerDetector {
 
     /** Smallest left/right difference (µT) that is worth trusting. */
     static final float MIN_GAP = 10f;
-    /** The field must hold on the new side this long before it counts. */
+    /** A weak signal must hold on the new side this long before it counts. */
     static final long HOLD_NS = 25_000_000L;
+    /** Above this difference noise can't look like a press, so two readings in a row are enough. */
+    private static final float STRONG_GAP = 100f;
     /** Fraction of the half-gap around the midpoint that changes nothing. */
     private static final float DEAD_ZONE = 0.3f;
 
     private float left, right;
     private boolean calibrated;
     private int side = NONE, candidate = NONE;
-    private long candidateSince;
+    private long candidateSince, changedAt;
 
     /** Part of the field along gravity: unchanged when the clock is turned on the table. */
     static float vertical(float mx, float my, float mz, float gx, float gy, float gz) {
@@ -44,6 +46,9 @@ final class RockerDetector {
 
     int side() { return side; }
 
+    /** When the last press was first seen, on the sensor's clock. */
+    long changedAt() { return changedAt; }
+
     /** Forgets which side is down, as when the phone leaves the clock. */
     void forgetSide() { side = candidate = NONE; }
 
@@ -65,8 +70,9 @@ final class RockerDetector {
             candidateSince = timeNs;
             return false;
         }
-        if (timeNs - candidateSince < HOLD_NS) return false;
+        if (Math.abs(left - right) < STRONG_GAP && timeNs - candidateSince < HOLD_NS) return false;
         side = now;
+        changedAt = candidateSince;
         candidate = NONE;
         return true;
     }

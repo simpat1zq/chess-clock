@@ -10,8 +10,8 @@ import java.util.Locale;
 final class ButtonsPanel extends LinearLayout {
     interface Host { void learned(float left, float right); void closeButtons(); }
 
-    /** Readings needed in a row: half a second. */
-    private static final int SAMPLES = 50;
+    /** How long a button must hold still. */
+    private static final long STILL_NS = 500_000_000L;
 
     private final Host host;
     private final FieldGraph graph;
@@ -20,7 +20,11 @@ final class ButtonsPanel extends LinearLayout {
     private int stage;
     private float left, sum, min, max;
     private int count;
-    private long lastText;
+    private long lastText, since;
+    /** For the speed test once both buttons are known. */
+    private final RockerDetector test = new RockerDetector();
+    private int presses, readings;
+    private long lastPress, fastest, rateStart, rate;
 
     ButtonsPanel(Context c, Host host) {
         super(c);
@@ -78,6 +82,25 @@ final class ButtonsPanel extends LinearLayout {
         next.setText("Start over");
     }
 
+    private void speedTest(float v, long t) {
+        if (rateStart == 0) rateStart = t;
+        readings++;
+        if (t - rateStart >= 1_000_000_000L) {
+            rate = Math.round(readings * 1e9 / (t - rateStart));
+            rateStart = t;
+            readings = 0;
+        }
+        int before = test.side();
+        if (!test.update(v, t) || before == Game.NONE) return;
+        presses++;
+        long gap = (test.changedAt() - lastPress) / 1_000_000L;
+        if (lastPress != 0 && (fastest == 0 || gap < fastest)) fastest = gap;
+        lastPress = test.changedAt();
+        step.setText("Ready. Press fast to test: " + presses + (presses == 1 ? " press" : " presses"));
+        detail.setText((fastest == 0 ? "" : "Fastest " + fastest + " ms apart · ")
+                + (rate == 0 ? "" : rate + " readings a second"));
+    }
+
     private void clear() {
         count = 0;
         sum = 0;
@@ -91,6 +114,10 @@ final class ButtonsPanel extends LinearLayout {
             lastText = t;
             detail.setText(String.format(Locale.US, "Reading %.0f µT", v));
         }
+        if (stage == 3) {
+            speedTest(v, t);
+            return;
+        }
         if (stage != 1 && stage != 2) return;
         // A button that barely moves the reading, or is still moving, doesn't count yet.
         float gap = Math.abs(v - left);
@@ -98,7 +125,7 @@ final class ButtonsPanel extends LinearLayout {
             clear();
             return;
         }
-        count++;
+        if (count++ == 0) since = t;
         sum += v;
         min = Math.min(min, v);
         max = Math.max(max, v);
@@ -106,7 +133,7 @@ final class ButtonsPanel extends LinearLayout {
             clear();
             return;
         }
-        if (count < SAMPLES) return;
+        if (t - since < STILL_NS) return;
         float mean = sum / count;
         clear();
         if (stage == 1) {
@@ -119,6 +146,9 @@ final class ButtonsPanel extends LinearLayout {
             graph.setMarks(left, mean);
             step.setText("The buttons are ready.");
             detail.setText(String.format(Locale.US, "They're %.0f µT apart. Aim for 25 or more.", Math.abs(mean - left)));
+            test.calibrate(left, mean);
+            presses = readings = 0;
+            lastPress = fastest = rateStart = rate = 0;
             next.setText("Done");
             host.learned(left, mean);
         }

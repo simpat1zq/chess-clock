@@ -31,6 +31,7 @@ public class RockerDetectorTest {
         d.calibrate(40, -40);
         assertFalse(d.update(38, 0));
         assertTrue(d.update(38, 30 * MS));
+        assertEquals(0, d.changedAt());
         assertEquals(RockerDetector.LEFT, d.side());
         assertFalse(d.update(38, 60 * MS));
         // A 10 ms glitch is ignored.

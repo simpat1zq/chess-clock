@@ -6,7 +6,7 @@ package com.simpat1zq.chessclock;
  */
 final class HolderWatch {
     private static final float MAX_TILT = 12f;
-    private static final long FIELD_NS = 600_000_000L, TILT_NS = 400_000_000L, BACK_NS = 500_000_000L;
+    private static final long FIELD_NS = 600_000_000L, TILT_NS = 600_000_000L, BACK_NS = 500_000_000L;
 
     private final float[] stand = new float[3];
     private boolean haveStand, off;

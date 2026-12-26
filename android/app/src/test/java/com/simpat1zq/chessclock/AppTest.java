@@ -182,8 +182,27 @@ public class AppTest {
         assertTrue(game().running());
         assertEquals(Game.LEFT, game().active());
         lean = 20;
-        field(RIGHT, 600);
+        field(RIGHT, 800);
         assertFalse(game().running());
+    }
+
+    @Test public void countsEveryFastPress() throws Exception {
+        setUp();
+        for (int i = 0; i < 6; i++) field(i % 2 == 0 ? LEFT : RIGHT, 60);
+        assertTrue(shows("Ready. Press fast to test: 5 presses") || shows("Ready. Press fast to test: 6 presses"));
+        shot("11-speed-test");
+        tap("Done");
+        field(RIGHT, 300);
+        tap("Start");
+        field(RIGHT, 200);
+        // 14 presses a second, with the magnet only just making it past the middle of each side.
+        for (int i = 0; i < 40; i++) {
+            field(1200, 20);
+            field(i % 2 == 0 ? 980 : 1420, 50);
+        }
+        assertTrue(game().running());
+        assertEquals(20, game().moves(Game.LEFT));
+        assertEquals(20, game().moves(Game.RIGHT));
     }
 
     @Test public void aButtonPressStartsTheGame() {

@@ -38,6 +38,6 @@ public class HolderWatchTest {
         HolderWatch w = new HolderWatch();
         w.setStand(upright);
         assertFalse(run(w, 1, new float[]{0.8f, 8.7f, 4.4f}, 0, 2000));
-        assertTrue(run(w, 1, new float[]{0, 2, 9.6f}, 2000, 2500));
+        assertTrue(run(w, 1, new float[]{0, 2, 9.6f}, 2000, 2700));
     }
 }

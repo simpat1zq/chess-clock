@@ -7,8 +7,8 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.media.AudioManager;
-import android.media.ToneGenerator;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,7 +35,9 @@ public class MainActivity extends Activity
     private Options options;
     private Updater updater;
     private String offered;
-    private ToneGenerator tones;
+    /** Plays without holding up the app. ToneGenerator froze it on every press, which lost fast ones. */
+    private SoundPool sounds;
+    private int pressSound, lowSound, outSound;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private final RockerDetector detector = new RockerDetector();
@@ -70,6 +72,12 @@ public class MainActivity extends Activity
         saved = getSharedPreferences("game", MODE_PRIVATE);
         options = new Options(getSharedPreferences("options", MODE_PRIVATE));
         updater = new Updater(this);
+        sounds = new SoundPool.Builder().setMaxStreams(3).setAudioAttributes(new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build();
+        pressSound = sounds.load(this, R.raw.press, 1);
+        lowSound = sounds.load(this, R.raw.low_time, 1);
+        outSound = sounds.load(this, R.raw.out_of_time, 1);
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         // The uncalibrated sensor: Android's own correction would slowly cancel the magnet.
         magnet = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED);
@@ -91,8 +99,8 @@ public class MainActivity extends Activity
 
     @Override protected void onResume() {
         super.onResume();
-        // 10 ms: the fastest most phones manage, and needs no extra permission.
-        if (magnet != null) sensors.registerListener(this, magnet, 10000);
+        // 5 ms: the fastest Android allows without an extra permission. Many phones manage 10.
+        if (magnet != null) sensors.registerListener(this, magnet, 5000);
         if (gravity != null) sensors.registerListener(this, gravity, 20000);
         updater.onResume();
     }
@@ -110,7 +118,7 @@ public class MainActivity extends Activity
     @Override protected void onDestroy() {
         super.onDestroy();
         handler.removeCallbacksAndMessages(null);
-        if (tones != null) tones.release();
+        sounds.release();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -161,18 +169,24 @@ public class MainActivity extends Activity
         }
         if (!usesButtons() || !detector.isCalibrated()) return;
         boolean wasOff = watch.isOff();
-        if (watch.update(detector.position(v), g, e.timestamp)) {
+        if (options.pauseWhenLifted && watch.update(detector.position(v), g, e.timestamp)) {
             leftTheClock((e.timestamp - watch.offStart()) / 1_000_000L);
             return;
         }
-        if (watch.isOff()) return;
+        if (options.pauseWhenLifted && watch.isOff()) return;
         if (wasOff) refresh();
         int before = detector.side();
         if (!detector.update(v, e.timestamp)) return;
         int side = detector.side();
         // The first reading after a break only says how the buttons stand.
-        if (before != Game.NONE || (state == RUNNING && game.active() == side)) pressed(side);
+        if (before != Game.NONE || (state == RUNNING && game.active() == side)) pressed(side, pressTime());
         else refresh();
+    }
+
+    /** When the button moved, even if the app only got to it a moment later. */
+    private long pressTime() {
+        long now = now(), t = detector.changedAt() / 1_000_000L;
+        return t > now - 1000 && t <= now ? t : now;
     }
 
     @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
@@ -196,20 +210,19 @@ public class MainActivity extends Activity
     // --- the game ---------------------------------------------------------
 
     /** The player on this side pressed their button, or tapped their half. */
-    private void pressed(int side) {
+    private void pressed(int side, long now) {
         if (settings != null) return;
-        long now = now();
         if (state == READY || state == RUNNING) {
             undoGame = game.save();
             undoState = state;
             undoAt = now;
         }
         if (state == READY) {
-            begin(Game.other(side));
+            begin(Game.other(side), now);
         } else if (state == RUNNING) {
             if (game.press(side, now)) {
                 click();
-                refresh();
+                showTimes(); // Only the times change. Rebuilding the controls here would cost time.
             } else if (game.flagged() != Game.NONE) {
                 over();
             }
@@ -218,8 +231,8 @@ public class MainActivity extends Activity
         }
     }
 
-    private void begin(int first) {
-        game.start(first, now());
+    private void begin(int first, long now) {
+        game.start(first, now);
         warned[Game.LEFT] = warned[Game.RIGHT] = false;
         watch.setStand(g);
         state = RUNNING;
@@ -232,7 +245,7 @@ public class MainActivity extends Activity
         if (detector.side() == Game.NONE) notInClock();
         else {
             undoGame = null;
-            begin(Game.other(detector.side()));
+            begin(Game.other(detector.side()), now());
         }
     }
 
@@ -266,7 +279,7 @@ public class MainActivity extends Activity
 
     private void over() {
         state = OVER;
-        tone(ToneGenerator.TONE_SUP_ERROR, 900);
+        play(outSound);
         save();
         refresh();
     }
@@ -303,7 +316,7 @@ public class MainActivity extends Activity
         int side = game.active();
         if (options.warnSec > 0 && !warned[side] && game.remaining(side, now) <= options.warnSec * 1000L) {
             warned[side] = true;
-            tone(ToneGenerator.TONE_PROP_BEEP2, 300);
+            play(lowSound);
         }
         showTimes();
         handler.postDelayed(ticker, 50);
@@ -311,17 +324,11 @@ public class MainActivity extends Activity
 
     private void click() {
         clock.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        tone(ToneGenerator.TONE_PROP_BEEP, 40);
+        play(pressSound);
     }
 
-    private void tone(int kind, int ms) {
-        if (!options.sound) return;
-        try {
-            if (tones == null) tones = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
-            tones.startTone(kind, ms);
-        } catch (RuntimeException e) {
-            tones = null; // Some phones run out of audio tracks. The clock matters more than the beep.
-        }
+    private void play(int sound) {
+        if (options.sound) sounds.play(sound, 1, 1, 1, 0, 1);
     }
 
     // --- screen -----------------------------------------------------------
@@ -329,7 +336,7 @@ public class MainActivity extends Activity
     private void buildScreen() {
         root = new FrameLayout(this);
         root.setBackgroundColor(Ui.BG);
-        clock = new ClockView(this, side -> { if (options.touch) pressed(side); });
+        clock = new ClockView(this, side -> { if (options.touch) pressed(side, now()); });
         root.addView(clock, new FrameLayout.LayoutParams(-1, -1));
         message = Ui.text(this, "", 16, Ui.TEXT);
         message.setBackgroundColor(Ui.BG);
