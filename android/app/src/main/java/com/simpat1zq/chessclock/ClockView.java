@@ -17,7 +17,7 @@ final class ClockView extends View {
     private final int[] moves = new int[3];
     private int lit, flagged;
     private long warnMs, delay;
-    private boolean running;
+    private boolean running, shrink;
     private final Tap tap;
 
     ClockView(Context c, Tap tap) {
@@ -31,13 +31,14 @@ final class ClockView extends View {
     }
 
     /** lit is the side whose clock runs, or will run next. */
-    void show(Game g, int lit, long warnMs, long now) {
+    void show(Game g, int lit, long warnMs, long now, boolean small) {
         for (int s = Game.LEFT; s <= Game.RIGHT; s++) {
             time[s] = g.remaining(s, now);
             moves[s] = g.moves(s);
         }
         this.lit = lit;
         this.warnMs = warnMs;
+        shrink = small;
         flagged = g.flagged();
         running = g.running();
         delay = g.delayLeft(now);
@@ -63,10 +64,10 @@ final class ClockView extends View {
         // Sized by its shape, not its value, so the digits don't jitter.
         String widest = s.replaceAll("[0-9]", "0");
         digits.setTextSize(100);
-        float size = Math.min(100 * w * 0.86f / digits.measureText(widest), h * 0.5f);
+        float size = Math.min(100 * w * 0.86f / digits.measureText(widest), h * (shrink ? 0.36f : 0.5f));
         digits.setTextSize(size);
         digits.setColor(front);
-        c.drawText(s, mid, h * 0.46f + size * 0.36f, digits);
+        c.drawText(s, mid, h * (shrink ? 0.4f : 0.46f) + size * 0.36f, digits);
         small.setColor(front);
         String note = flagged == side ? "Out of time"
                 : on && delay > 0 && running ? "Delay " + (delay + 999) / 1000

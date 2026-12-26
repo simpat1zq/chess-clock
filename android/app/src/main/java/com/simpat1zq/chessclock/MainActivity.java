@@ -372,7 +372,7 @@ public class MainActivity extends Activity
         if (state != RUNNING && state != OVER && usesButtons() && detector.side() != Game.NONE) {
             lit = Game.other(detector.side());
         }
-        clock.show(game, lit, options.warnSec * 1000L, now());
+        clock.show(game, lit, options.warnSec * 1000L, now(), adjustBar.getVisibility() == View.VISIBLE);
     }
 
     private void say(String s) {
@@ -472,7 +472,7 @@ public class MainActivity extends Activity
     private void offerUpdate(String version) {
         offered = version;
         if (settings != null) settings.build();
-        else if (state != RUNNING) refresh();
+        else if (state == READY) refresh(); // Elsewhere it would wipe a message, and shows nothing new.
     }
 
     @Override public void checkForUpdate() {

@@ -197,7 +197,7 @@ public class AppTest {
     }
 
     @Test public void worksWithTapsAndRunsOut() throws Exception {
-        tap("5 + 3");
+        tap("Settings: 5 + 3");
         tap("Screen taps");
         tap("1 + 0");
         shot("7-settings");
@@ -219,7 +219,7 @@ public class AppTest {
     }
 
     @Test public void closingTheAppKeepsTheGamePaused() {
-        tap("5 + 3");
+        tap("Settings: 5 + 3");
         tap("Screen taps");
         tap("Done");
         touch(1200);
