@@ -60,8 +60,8 @@ final class FieldGraph extends View {
         if (!Float.isNaN(right)) { lo = Math.min(lo, right); hi = Math.max(hi, right); }
         // Never zoom in past 20 µT, so sensor noise doesn't look like a signal.
         float mid = (lo + hi) / 2, half = Math.max((hi - lo) / 2, 10) * 1.15f;
-        drawMark(c, left, "Left", MainActivity.LEFT_COLOR, mid, half);
-        drawMark(c, right, "Right", MainActivity.RIGHT_COLOR, mid, half);
+        drawMark(c, left, "Left", 0xFF5AB4F0, mid, half);
+        drawMark(c, right, "Right", 0xFFE0A030, mid, half);
         float px = 0, py = 0;
         for (int i = 0; i < count; i++) {
             float v = data[(head - count + i + data.length) % data.length];

@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk chess-clock.apk
-          echo '{"versionCode": ${{ github.run_number }}, "versionName": "0.1.${{ github.run_number }}"}' > chess-clock.json
+          echo '{"versionCode": ${{ github.run_number }}, "versionName": "1.0.${{ github.run_number }}"}' > chess-clock.json
           if ! gh release view android >/dev/null 2>&1; then
             gh release create android --target main --title "Chess Clock for Android" \
               --notes "Download chess-clock.apk on the phone and install it. After that the app finds its own updates."

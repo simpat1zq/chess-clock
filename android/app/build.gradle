@@ -11,7 +11,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode((project.findProperty('versionCode') ?: '1') as int)
-        versionName "0.1.${versionCode}"
+        versionName "1.0.${versionCode}"
     }
 
     // The key file is encrypted; its password exists only as the GitHub secret
@@ -38,6 +38,10 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+
     lint {
         checkReleaseBuilds false
     }
@@ -45,4 +49,5 @@ android {
 
 dependencies {
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.13'
 }

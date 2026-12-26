@@ -3,56 +3,72 @@ package com.simpat1zq.chessclock;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.res.Configuration;
-import android.graphics.Typeface;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.Locale;
-
-/** Sensor test: shows the vertical field and which side of the rocker is down. */
-public class MainActivity extends Activity implements SensorEventListener {
-    static final int LEFT_COLOR = 0xFF5AB4F0, RIGHT_COLOR = 0xFFE0A030;
-    private static final int BG = 0xFF111820, TEXT = 0xFFF4F1EA, DIM = 0xFF9AA7B5, IDLE = 0xFF2A3644;
-    private static final int CAL_SAMPLES = 50;
+/** The chess clock. The printed clock's buttons move a magnet, which the phone's compass sensor reads. */
+public class MainActivity extends Activity
+        implements SensorEventListener, SettingsPanel.Host, ButtonsPanel.Host {
+    private static final int READY = 0, RUNNING = 1, PAUSED = 2, OVER = 3;
+    /** A press this soon before the phone left the clock was the lifting, not a move. */
+    private static final long LIFT_MS = 1000;
 
     private SensorManager sensors;
     private Sensor magnet, gravity;
-    private SharedPreferences prefs;
+    private SharedPreferences calibration, saved;
+    private Options options;
     private Updater updater;
-    private final RockerDetector detector = new RockerDetector();
+    private String offered;
+    private ToneGenerator tones;
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
+    private final RockerDetector detector = new RockerDetector();
+    private final HolderWatch watch = new HolderWatch();
     private final float[] g = new float[3];
     private boolean haveGravity;
-    private long lastText;
 
-    private int calSide = RockerDetector.NONE, calCount;
-    private float calSum, calMin, calMax;
-    private float left = Float.NaN, right = Float.NaN;
-    private int presses;
-    private long rateStart;
-    private int rateCount, rate;
+    private Game game;
+    private int state = READY;
+    private boolean lifted, adjusting;
+    private String undoGame;
+    private int undoState;
+    private long undoAt = Long.MIN_VALUE / 2;
+    private final boolean[] warned = new boolean[3];
 
-    private TextView value, info, status, leftBox, rightBox;
-    private Button updateButton;
-    private FieldGraph graph;
-    private String offered;
+    private FrameLayout root;
+    private ClockView clock;
+    private TextView message;
+    private LinearLayout bar, adjustBar;
+    private SettingsPanel settings;
+    private ButtonsPanel buttons;
 
-    @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        prefs = getSharedPreferences("calibration", MODE_PRIVATE);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams p = getWindow().getAttributes();
+            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(p);
+        }
+        calibration = getSharedPreferences("calibration", MODE_PRIVATE);
+        saved = getSharedPreferences("game", MODE_PRIVATE);
+        options = new Options(getSharedPreferences("options", MODE_PRIVATE));
         updater = new Updater(this);
         sensors = (SensorManager) getSystemService(SENSOR_SERVICE);
         // The uncalibrated sensor: Android's own correction would slowly cancel the magnet.
@@ -60,16 +76,15 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (magnet == null) magnet = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
         if (gravity == null) gravity = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        float left = calibration.getFloat("left", Float.NaN), right = calibration.getFloat("right", Float.NaN);
+        if (!Float.isNaN(left) && !Float.isNaN(right)) detector.calibrate(left, right);
 
-        buildUi();
-        left = prefs.getFloat("left", Float.NaN);
-        right = prefs.getFloat("right", Float.NaN);
-        applyCalibration();
-        if (magnet == null) {
-            status.setText("This phone has no compass sensor, so it can't read the magnets.");
-        } else if (gravity == null) {
-            status.setText("This phone has no motion sensor, so the vertical field can't be worked out.");
-        }
+        game = Game.load(saved.getString("game", null));
+        if (game != null && game.started()) state = game.flagged() != Game.NONE ? OVER : PAUSED;
+        else game = options.newGame();
+
+        buildScreen();
+        refresh();
         updater.check(false, this::offerUpdate);
         onNewIntent(getIntent());
     }
@@ -85,17 +100,17 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override protected void onPause() {
         super.onPause();
         sensors.unregisterListener(this);
-        calSide = RockerDetector.NONE;
+        detector.forgetSide();
+        watch.reset();
+        // A call or another app stops the clock, and closing the app keeps the game.
+        if (state == RUNNING) pause(false);
+        save();
     }
 
-    @Override public void onConfigurationChanged(Configuration c) {
-        super.onConfigurationChanged(c);
-        int side = detector.side();
-        buildUi();
-        applyCalibration();
-        detector.restore(side);
-        showSide();
-        if (offered != null) offerUpdate(offered);
+    @Override protected void onDestroy() {
+        super.onDestroy();
+        handler.removeCallbacksAndMessages(null);
+        if (tones != null) tones.release();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -105,10 +120,33 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (buttons != null) closeButtons();
+        else if (settings != null) closeSettings();
+        else if (state == RUNNING) pause(false);
+        else super.onBackPressed();
+    }
+
+    private static long now() { return SystemClock.elapsedRealtime(); }
+
+    private boolean usesButtons() { return !options.touch; }
+
     // --- sensors ----------------------------------------------------------
 
     @Override public void onSensorChanged(SensorEvent e) {
-        if (e.sensor == gravity) {
+        if (gravity != null && e.sensor.getType() == gravity.getType()) {
             float k = haveGravity && gravity.getType() == Sensor.TYPE_ACCELEROMETER ? 0.1f : 1f;
             for (int i = 0; i < 3; i++) g[i] += k * (e.values[i] - g[i]);
             haveGravity = true;
@@ -117,210 +155,328 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (!haveGravity) return;
         float v = RockerDetector.vertical(e.values[0], e.values[1], e.values[2], g[0], g[1], g[2]);
         if (Float.isNaN(v)) return;
-        graph.add(v);
-        countRate(e.timestamp);
-        if (calSide != RockerDetector.NONE) {
-            collect(v);
-        } else if (detector.update(v, e.timestamp)) {
-            presses++;
-            leftBox.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-            showSide();
+        if (buttons != null) {
+            buttons.reading(v, e.timestamp);
+            return;
         }
-        if (e.timestamp - lastText > 100_000_000L) {
-            lastText = e.timestamp;
-            value.setText(String.format(Locale.US, "%.1f µT", v));
-            showInfo();
+        if (!usesButtons() || !detector.isCalibrated()) return;
+        boolean wasOff = watch.isOff();
+        if (watch.update(detector.position(v), g, e.timestamp)) {
+            leftTheClock((e.timestamp - watch.offStart()) / 1_000_000L);
+            return;
         }
+        if (watch.isOff()) return;
+        if (wasOff) refresh();
+        int before = detector.side();
+        if (!detector.update(v, e.timestamp)) return;
+        int side = detector.side();
+        // The first reading after a break only says how the buttons stand.
+        if (before != Game.NONE || (state == RUNNING && game.active() == side)) pressed(side);
+        else refresh();
     }
 
     @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
 
-    private void countRate(long t) {
-        if (rateStart == 0) rateStart = t;
-        rateCount++;
-        if (t - rateStart >= 1_000_000_000L) {
-            rate = Math.round(rateCount * 1e9f / (t - rateStart));
-            rateStart = t;
-            rateCount = 0;
+    private void leftTheClock(long msAgo) {
+        detector.forgetSide();
+        if (options.pauseWhenLifted && (state == RUNNING || state == OVER)) {
+            if (undoGame != null && undoAt >= now() - msAgo - LIFT_MS) {
+                Game g = Game.load(undoGame);
+                if (g != null) {
+                    game = g;
+                    state = undoState;
+                }
+            }
+            undoGame = null;
+            if (state == RUNNING) pause(true);
+        }
+        refresh();
+    }
+
+    // --- the game ---------------------------------------------------------
+
+    /** The player on this side pressed their button, or tapped their half. */
+    private void pressed(int side) {
+        if (settings != null) return;
+        long now = now();
+        if (state == READY || state == RUNNING) {
+            undoGame = game.save();
+            undoState = state;
+            undoAt = now;
+        }
+        if (state == READY) {
+            begin(Game.other(side));
+        } else if (state == RUNNING) {
+            if (game.press(side, now)) {
+                click();
+                refresh();
+            } else if (game.flagged() != Game.NONE) {
+                over();
+            }
+        } else {
+            refresh();
         }
     }
 
-    // --- calibration ------------------------------------------------------
-
-    private void startCalibration(int side) {
-        if (magnet == null || gravity == null) return;
-        calSide = side;
-        calCount = 0;
-        calSum = 0;
-        calMin = Float.MAX_VALUE;
-        calMax = -Float.MAX_VALUE;
-        status.setText("Hold still…");
+    private void begin(int first) {
+        game.start(first, now());
+        warned[Game.LEFT] = warned[Game.RIGHT] = false;
+        watch.setStand(g);
+        state = RUNNING;
+        click();
+        refresh();
+        tick();
     }
 
-    private void collect(float v) {
-        calCount++;
-        calSum += v;
-        calMin = Math.min(calMin, v);
-        calMax = Math.max(calMax, v);
-        if (calCount < CAL_SAMPLES) return;
-        int side = calSide;
-        calSide = RockerDetector.NONE;
-        if (calMax - calMin > 8) {
-            status.setText("The reading moved too much. Hold still and set that side again.");
+    private void startTapped() {
+        if (detector.side() == Game.NONE) notInClock();
+        else {
+            undoGame = null;
+            begin(Game.other(detector.side()));
+        }
+    }
+
+    private void pause(boolean becauseLifted) {
+        game.pause(now());
+        watch.forgetStand();
+        state = PAUSED;
+        lifted = becauseLifted;
+        save();
+        refresh();
+    }
+
+    private void resume() {
+        if (usesButtons()) {
+            int side = detector.side();
+            if (side == Game.NONE) {
+                notInClock();
+                return;
+            }
+            // The buttons decide: the player whose button is up is the one to move.
+            if (game.active() == side) game.press(side, now());
+            watch.setStand(g);
+        }
+        undoGame = null;
+        lifted = adjusting = false;
+        state = RUNNING;
+        game.resume(now());
+        refresh();
+        tick();
+    }
+
+    private void over() {
+        state = OVER;
+        tone(ToneGenerator.TONE_SUP_ERROR, 900);
+        save();
+        refresh();
+    }
+
+    private void newGame() {
+        game = options.newGame();
+        state = READY;
+        lifted = adjusting = false;
+        undoGame = null;
+        watch.forgetStand();
+        save();
+        refresh();
+    }
+
+    private void adjust(int side, long delta) {
+        game.adjust(side, delta, now());
+        warned[side] = false;
+        if (state == OVER && game.flagged() == Game.NONE) state = PAUSED;
+        refresh();
+    }
+
+    private void save() { saved.edit().putString("game", game.save()).apply(); }
+
+    private final Runnable ticker = this::tick;
+
+    private void tick() {
+        handler.removeCallbacks(ticker);
+        if (state != RUNNING) return;
+        long now = now();
+        if (game.checkFlag(now)) {
+            over();
             return;
         }
-        if (side == RockerDetector.LEFT) left = calSum / calCount;
-        else right = calSum / calCount;
-        prefs.edit().putFloat("left", left).putFloat("right", right).apply();
-        presses = 0;
-        applyCalibration();
-    }
-
-    private void applyCalibration() {
-        detector.clear();
-        graph.setMarks(left, right);
-        if (Float.isNaN(left) || Float.isNaN(right)) {
-            status.setText(Float.isNaN(left)
-                    ? "Put the magnets in the left position, then tap Set left."
-                    : "Now move them to the right position and tap Set right.");
-        } else {
-            float gap = Math.abs(left - right);
-            boolean ok = detector.calibrate(left, right);
-            String size = String.format(Locale.US, "%.0f µT", gap);
-            if (!ok) status.setText("Too close to tell apart (" + size + "). Use stronger or nearer magnets.");
-            else if (gap < 25) status.setText("Working, but weak: " + size + " between sides. Aim for 25 or more.");
-            else status.setText("Good signal: " + size + " between sides.");
+        int side = game.active();
+        if (options.warnSec > 0 && !warned[side] && game.remaining(side, now) <= options.warnSec * 1000L) {
+            warned[side] = true;
+            tone(ToneGenerator.TONE_PROP_BEEP2, 300);
         }
-        showSide();
+        showTimes();
+        handler.postDelayed(ticker, 50);
     }
 
-    private void reset() {
-        left = right = Float.NaN;
-        calSide = RockerDetector.NONE;
-        presses = 0;
-        prefs.edit().clear().apply();
-        applyCalibration();
+    private void click() {
+        clock.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        tone(ToneGenerator.TONE_PROP_BEEP, 40);
+    }
+
+    private void tone(int kind, int ms) {
+        if (!options.sound) return;
+        try {
+            if (tones == null) tones = new ToneGenerator(AudioManager.STREAM_MUSIC, 80);
+            tones.startTone(kind, ms);
+        } catch (RuntimeException e) {
+            tones = null; // Some phones run out of audio tracks. The clock matters more than the beep.
+        }
     }
 
     // --- screen -----------------------------------------------------------
 
-    private void showSide() {
-        int s = detector.side();
-        paint(leftBox, s == RockerDetector.LEFT, LEFT_COLOR);
-        paint(rightBox, s == RockerDetector.RIGHT, RIGHT_COLOR);
-        showInfo();
+    private void buildScreen() {
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Ui.BG);
+        clock = new ClockView(this, side -> { if (options.touch) pressed(side); });
+        root.addView(clock, new FrameLayout.LayoutParams(-1, -1));
+        message = Ui.text(this, "", 16, Ui.TEXT);
+        message.setBackgroundColor(Ui.BG);
+        message.setPadding(Ui.dp(this, 18), Ui.dp(this, 8), Ui.dp(this, 18), Ui.dp(this, 8));
+        root.addView(message, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        adjustBar = Ui.row(this);
+        for (int side = Game.LEFT; side <= Game.RIGHT; side++) {
+            int s = side;
+            LinearLayout half = Ui.row(this);
+            half.setGravity(Gravity.CENTER);
+            long[] d = {-60_000, -10_000, 10_000, 60_000};
+            String[] n = {"−1 m", "−10 s", "+10 s", "+1 m"};
+            for (int i = 0; i < 4; i++) {
+                long by = d[i];
+                TextView key = Ui.button(this, n[i], false, v -> adjust(s, by));
+                key.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+                half.addView(key, Ui.gap(this, -2, 0));
+            }
+            adjustBar.addView(half, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        ap.bottomMargin = Ui.dp(this, 78);
+        root.addView(adjustBar, ap);
+        bar = Ui.row(this);
+        bar.setPadding(Ui.dp(this, 6), Ui.dp(this, 4), Ui.dp(this, 6), Ui.dp(this, 4));
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        bp.bottomMargin = Ui.dp(this, 10);
+        root.addView(bar, bp);
+        setContentView(root);
     }
 
-    private void paint(TextView v, boolean on, int color) {
-        v.setBackgroundColor(on ? color : IDLE);
-        v.setTextColor(on ? BG : DIM);
+    private void showTimes() {
+        int lit = game.active();
+        // While stopped, the buttons say who runs next.
+        if (state != RUNNING && state != OVER && usesButtons() && detector.side() != Game.NONE) {
+            lit = Game.other(detector.side());
+        }
+        clock.show(game, lit, options.warnSec * 1000L, now());
     }
 
-    private void showInfo() {
-        info.setText(String.format(Locale.US, "Swing %.0f µT in the last few seconds\n%d readings/s · %d side changes",
-                graph.swing(), rate, presses));
+    private void say(String s) {
+        message.setText(s);
+        message.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
     }
+
+    private void notInClock() {
+        say("Put the phone back in the clock. If it's already there, set up the buttons again.");
+    }
+
+    private void key(String s, boolean strong, Runnable r) {
+        bar.addView(Ui.button(this, s, strong, v -> r.run()), Ui.gap(this, -2, 0));
+    }
+
+    private static String name(int side) { return side == Game.LEFT ? "Left" : "Right"; }
+
+    private void refresh() {
+        bar.removeAllViews();
+        adjustBar.setVisibility(adjusting && (state == PAUSED || state == OVER) ? View.VISIBLE : View.GONE);
+        int side = usesButtons() ? detector.side() : Game.NONE;
+        boolean setUp = options.touch || detector.isCalibrated();
+        if (state == RUNNING) {
+            say("");
+            key("Pause", false, () -> pause(false));
+        } else if (state == READY) {
+            if (!setUp) {
+                say("Set up the clock buttons to begin.");
+                key("Set up buttons", true, this::setUpButtons);
+            } else if (options.touch) {
+                say("Tap your side to start the other player's clock.");
+            } else if (side == Game.NONE) {
+                say("Put the phone in the clock.");
+                key("Set up buttons", false, this::setUpButtons);
+            } else {
+                say(name(Game.other(side)) + " moves first. Press the other button to swap and start.");
+                key("Start", true, this::startTapped);
+            }
+            key(options.summary(), false, this::openSettings);
+            if (offered != null) key("Update", false, updater::install);
+        } else {
+            if (state == OVER) {
+                say(name(game.flagged()) + " ran out of time");
+            } else if (usesButtons() && side == Game.NONE) {
+                say(lifted ? "Paused. The phone was lifted out." : "Paused");
+            } else {
+                int next = side == Game.NONE ? game.active() : Game.other(side);
+                say("Paused. " + name(next) + " is next to move.");
+            }
+            if (state == PAUSED) key("Resume", true, this::resume);
+            key("Adjust time", false, () -> {
+                adjusting = !adjusting;
+                refresh();
+            });
+            key("New game", state == OVER, this::newGame);
+            key("Settings", false, this::openSettings);
+        }
+        showTimes();
+    }
+
+    private void openSettings() {
+        settings = new SettingsPanel(this, options, this);
+        root.addView(settings, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    @Override public void closeSettings() {
+        root.removeView(settings);
+        settings = null;
+        if (state == READY) newGame();
+        else refresh();
+    }
+
+    @Override public void setUpButtons() {
+        if (settings != null) closeSettings();
+        buttons = new ButtonsPanel(this, this);
+        if (magnet == null) buttons.fail("This phone has no compass sensor, so it can't read the buttons.");
+        else if (gravity == null) buttons.fail("This phone has no motion sensor, so it can't read the buttons.");
+        root.addView(buttons, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    @Override public void learned(float left, float right) {
+        calibration.edit().putFloat("left", left).putFloat("right", right).apply();
+        detector.calibrate(left, right);
+        watch.reset();
+        watch.forgetStand();
+    }
+
+    @Override public void closeButtons() {
+        root.removeView(buttons);
+        buttons = null;
+        refresh();
+    }
+
+    // --- updates ----------------------------------------------------------
 
     private void offerUpdate(String version) {
         offered = version;
-        updateButton.setText("Install update " + version);
-        updateButton.setOnClickListener(v -> updater.install());
+        if (settings != null) settings.build();
+        else if (state != RUNNING) refresh();
     }
 
-    private void buildUi() {
-        boolean wide = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        int pad = dp(12);
-        LinearLayout root = column();
-        // Landscape puts the readouts beside the graph, so everything fits without scrolling.
-        LinearLayout second = wide ? column() : root;
-
-        LinearLayout boxes = row();
-        leftBox = text("LEFT", 28, DIM);
-        rightBox = text("RIGHT", 28, DIM);
-        for (TextView b : new TextView[]{leftBox, rightBox}) {
-            b.setGravity(Gravity.CENTER);
-            b.setTypeface(Typeface.DEFAULT_BOLD);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(wide ? 84 : 110), 1);
-            lp.setMargins(dp(4), 0, dp(4), 0);
-            boxes.addView(b, lp);
-        }
-        root.addView(boxes);
-
-        status = text("", 18, TEXT);
-        status.setPadding(0, dp(10), 0, dp(4));
-        root.addView(status);
-
-        LinearLayout buttons = row();
-        buttons.addView(button("Set left", v -> startCalibration(RockerDetector.LEFT)), weight());
-        buttons.addView(button("Set right", v -> startCalibration(RockerDetector.RIGHT)), weight());
-        buttons.addView(button("Reset", v -> reset()), weight());
-        root.addView(buttons);
-
-        value = text("–", 36, TEXT);
-        value.setTypeface(Typeface.MONOSPACE);
-        root.addView(value);
-        info = text("", 14, DIM);
-        root.addView(info);
-
-        graph = new FieldGraph(this);
-        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, dp(wide ? 200 : 180));
-        gp.setMargins(0, dp(10), 0, dp(10));
-        second.addView(graph, gp);
-
-        updateButton = button("Check for updates", v -> updater.check(true, this::offerUpdate));
-        second.addView(updateButton);
-        second.addView(text("Build " + updater.installedVersion(), 13, DIM));
-
-        LinearLayout page = wide ? row() : column();
-        page.setPadding(pad, pad, pad, pad);
-        page.setBaselineAligned(false);
-        if (wide) {
-            page.addView(root, weight());
-            LinearLayout.LayoutParams sp = weight();
-            sp.setMargins(pad, 0, 0, 0);
-            page.addView(second, sp);
-        } else {
-            page.addView(root);
-        }
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(page);
-        setContentView(scroll);
+    @Override public void checkForUpdate() {
+        if (offered != null) updater.install();
+        else updater.check(true, this::offerUpdate);
     }
 
-    private LinearLayout column() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        return l;
-    }
+    @Override public String updateLabel() { return offered == null ? "Check for updates" : "Install " + offered; }
 
-    private LinearLayout row() {
-        return new LinearLayout(this);
-    }
+    @Override public boolean gameInProgress() { return state != READY; }
 
-    private LinearLayout.LayoutParams weight() {
-        return new LinearLayout.LayoutParams(0, -2, 1);
-    }
-
-    private TextView text(String s, int sp, int color) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sp);
-        t.setTextColor(color);
-        return t;
-    }
-
-    private Button button(String s, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(s);
-        b.setAllCaps(false);
-        b.setOnClickListener(l);
-        return b;
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
+    @Override public long build() { return updater.installedVersion(); }
 }
