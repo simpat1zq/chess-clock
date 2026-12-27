@@ -145,16 +145,17 @@ final class Seat {
             System.arraycopy(g, 0, stand, 0, 3);
             haveStand = true;
         }
-        badField = matches(b, 0.3f, 50) ? -1 : badField < 0 ? t : badField;
+        badField = matches(b, 0.2f, 50) ? -1 : badField < 0 ? t : badField;
         badTilt = haveStand && angle(stand, g) > LIFT_TILT ? (badTilt < 0 ? t : badTilt) : -1;
         // Hard, quick presses shake the clock too, so trembling only counts between presses.
         boolean held = movingFor(t) >= 700 * MS && t - lastPress >= 700 * MS;
-        boolean field = badField >= 0 && t - badField >= 350 * MS, tilt = badTilt >= 0 && t - badTilt >= 300 * MS;
+        // Neither does the magnet stopping short in fast play.
+        boolean field = badField >= 0 && t - badField >= 350 * MS && t - lastPress >= 500 * MS, tilt = badTilt >= 0 && t - badTilt >= 300 * MS;
         if (field || tilt || held) {
             liftedAt = t;
             if (badField >= 0) liftedAt = Math.min(liftedAt, badField);
             if (badTilt >= 0) liftedAt = Math.min(liftedAt, badTilt);
-            if (held) liftedAt = Math.min(liftedAt, loudSince);
+            if (movingFor(t) > 0) liftedAt = Math.min(liftedAt, loudSince);
             enter(OUT);
             return LIFTED;
         }

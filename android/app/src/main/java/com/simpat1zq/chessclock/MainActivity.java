@@ -26,8 +26,8 @@ import android.widget.TextView;
 public class MainActivity extends Activity
         implements SensorEventListener, SettingsPanel.Host, ButtonsPanel.Host {
     private static final int READY = 0, RUNNING = 1, PAUSED = 2, OVER = 3;
-    /** A press this soon before the phone left the clock was the lifting, not a move. */
-    private static final long LIFT_MS = 1000;
+    /** A press after the lift began, or just before, was the lifting and not a move. */
+    private static final long LIFT_MS = 300;
 
     private SensorManager sensors;
     private Sensor magnet, gravity, gyro;

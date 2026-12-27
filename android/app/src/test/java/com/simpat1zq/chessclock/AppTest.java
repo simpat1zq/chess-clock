@@ -169,6 +169,7 @@ public class AppTest {
         tap("Start");
         field(RIGHT, 3000);
         // On the way out the field falls through the left button's reading.
+        shake = 0.2f;
         field(1100, 50);
         field(LEFT, 120);
         field(GONE, 1000);
@@ -177,6 +178,7 @@ public class AppTest {
         assertEquals(0, game().moves(Game.LEFT));
         shot("6-lifted");
         assertFalse(shows("Resume"));
+        shake = 0.004f;
         field(RIGHT, 1000);
         assertTrue(shows("Paused. Left is next to move."));
         tap("Resume");
