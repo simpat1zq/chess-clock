@@ -30,7 +30,7 @@ public class MainActivity extends Activity
     private static final long LIFT_MS = 1000;
 
     private SensorManager sensors;
-    private Sensor magnet, gravity;
+    private Sensor magnet, gravity, gyro;
     private SharedPreferences calibration, saved;
     private Options options;
     private Updater updater;
@@ -41,7 +41,7 @@ public class MainActivity extends Activity
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private final RockerDetector detector = new RockerDetector();
-    private final HolderWatch watch = new HolderWatch();
+    private final Seat seat = new Seat();
     private final float[] g = new float[3];
     private boolean haveGravity;
 
@@ -84,8 +84,12 @@ public class MainActivity extends Activity
         if (magnet == null) magnet = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
         gravity = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
         if (gravity == null) gravity = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         float left = calibration.getFloat("left", Float.NaN), right = calibration.getFloat("right", Float.NaN);
-        if (!Float.isNaN(left) && !Float.isNaN(right)) detector.calibrate(left, right);
+        if (!seat.load(calibration.getString("levels", null)) && !Float.isNaN(left) && !Float.isNaN(right)) {
+            seat.setOld(left, right);
+        }
+        if (seat.known()) detector.calibrate(seat.left(), seat.right());
 
         game = Game.load(saved.getString("game", null));
         if (game != null && game.started()) state = game.flagged() != Game.NONE ? OVER : PAUSED;
@@ -102,14 +106,16 @@ public class MainActivity extends Activity
         // 5 ms: the fastest Android allows without an extra permission. Many phones manage 10.
         if (magnet != null) sensors.registerListener(this, magnet, 5000);
         if (gravity != null) sensors.registerListener(this, gravity, 20000);
+        if (gyro != null) sensors.registerListener(this, gyro, 10000);
         updater.onResume();
     }
 
     @Override protected void onPause() {
         super.onPause();
         sensors.unregisterListener(this);
+        saveLevels();
         detector.forgetSide();
-        watch.reset();
+        seat.restart();
         // A call or another app stops the clock, and closing the app keeps the game.
         if (state == RUNNING) pause(false);
         save();
@@ -160,23 +166,42 @@ public class MainActivity extends Activity
             haveGravity = true;
             return;
         }
+        if (gyro != null && e.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+            float x = e.values[0], y = e.values[1], z = e.values[2];
+            seat.gyro((float) Math.sqrt(x * x + y * y + z * z), e.timestamp);
+            return;
+        }
         if (!haveGravity) return;
         float v = RockerDetector.vertical(e.values[0], e.values[1], e.values[2], g[0], g[1], g[2]);
         if (Float.isNaN(v)) return;
         if (buttons != null) {
-            buttons.reading(v, e.timestamp);
+            buttons.reading(v, e.values, e.timestamp);
             return;
         }
         if (!usesButtons() || !detector.isCalibrated()) return;
-        boolean wasOff = watch.isOff();
-        if (options.pauseWhenLifted && watch.update(detector.position(v), g, e.timestamp)) {
-            leftTheClock((e.timestamp - watch.offStart()) / 1_000_000L);
-            return;
+        // With the option off, a running game ignores lifting altogether.
+        if (options.pauseWhenLifted || state != RUNNING) {
+            switch (seat.update(e.values, g, v, e.timestamp)) {
+                case Seat.LIFTED:
+                    leftTheClock((e.timestamp - seat.liftedAt()) / 1_000_000L);
+                    return;
+                case Seat.LEARNED:
+                    saveLevels();
+                    detector.calibrate(seat.left(), seat.right());
+                    refresh();
+                    return;
+                case Seat.CHANGED:
+                    detector.forgetSide();
+                    refresh();
+                    return;
+                default:
+            }
+            if (seat.state() != Seat.IN) return;
+            detector.move(seat.left(), seat.right());
         }
-        if (options.pauseWhenLifted && watch.isOff()) return;
-        if (wasOff) refresh();
         int before = detector.side();
         if (!detector.update(v, e.timestamp)) return;
+        seat.pressed(e.timestamp);
         int side = detector.side();
         // The first reading after a break only says how the buttons stand.
         if (before != Game.NONE || (state == RUNNING && game.active() == side)) pressed(side, pressTime());
@@ -190,6 +215,11 @@ public class MainActivity extends Activity
     }
 
     @Override public void onAccuracyChanged(Sensor s, int accuracy) { }
+
+    private void saveLevels() {
+        String s = seat.save();
+        if (s != null) calibration.edit().putString("levels", s).apply();
+    }
 
     private void leftTheClock(long msAgo) {
         detector.forgetSide();
@@ -234,7 +264,7 @@ public class MainActivity extends Activity
     private void begin(int first, long now) {
         game.start(first, now);
         warned[Game.LEFT] = warned[Game.RIGHT] = false;
-        watch.setStand(g);
+        seat.standAgain();
         state = RUNNING;
         click();
         refresh();
@@ -251,7 +281,6 @@ public class MainActivity extends Activity
 
     private void pause(boolean becauseLifted) {
         game.pause(now());
-        watch.forgetStand();
         state = PAUSED;
         lifted = becauseLifted;
         save();
@@ -267,7 +296,7 @@ public class MainActivity extends Activity
             }
             // The buttons decide: the player whose button is up is the one to move.
             if (game.active() == side) game.press(side, now());
-            watch.setStand(g);
+            seat.standAgain();
         }
         undoGame = null;
         lifted = adjusting = false;
@@ -289,7 +318,6 @@ public class MainActivity extends Activity
         state = READY;
         lifted = adjusting = false;
         undoGame = null;
-        watch.forgetStand();
         save();
         refresh();
     }
@@ -412,7 +440,7 @@ public class MainActivity extends Activity
             } else if (options.touch) {
                 say("Tap your side to start the other player's clock.");
             } else if (side == Game.NONE) {
-                say("Put the phone in the clock.");
+                say(seat.state() == Seat.LEARNING ? learnText() : "Put the phone in the clock.");
                 key("Set up buttons", false, this::setUpButtons);
             } else {
                 String up = name(Game.other(side));
@@ -424,13 +452,19 @@ public class MainActivity extends Activity
         } else {
             if (state == OVER) {
                 say(name(game.flagged()) + " ran out of time");
+            } else if (usesButtons() && seat.state() == Seat.LEARNING) {
+                say("Paused. " + learnText());
             } else if (usesButtons() && side == Game.NONE) {
-                say(lifted ? "Paused. The phone was lifted out." : "Paused");
+                say(lifted ? "Paused. The phone was lifted out." : "Paused. Put the phone in the clock.");
             } else {
                 int next = side == Game.NONE ? game.active() : Game.other(side);
                 say("Paused. " + name(next) + " is next to move.");
             }
-            if (state == PAUSED) key("Resume", true, this::resume);
+            if (state == PAUSED) {
+                // No Resume until the buttons can be read, so a game can't restart blind.
+                if (options.touch || side != Game.NONE) key("Resume", true, this::resume);
+                else key("Set up buttons", false, this::setUpButtons);
+            }
             key("Adjust time", false, () -> {
                 adjusting = !adjusting;
                 refresh();
@@ -439,6 +473,11 @@ public class MainActivity extends Activity
             key("Settings", false, this::openSettings);
         }
         showTimes();
+    }
+
+    private String learnText() {
+        return seat.halfLearned() ? "Good. Now press the other button."
+                : "Press each button once, slowly, so the app can line them up.";
     }
 
     private void openSettings() {
@@ -461,11 +500,10 @@ public class MainActivity extends Activity
         root.addView(buttons, new FrameLayout.LayoutParams(-1, -1));
     }
 
-    @Override public void learned(float left, float right) {
-        calibration.edit().putFloat("left", left).putFloat("right", right).apply();
-        detector.calibrate(left, right);
-        watch.reset();
-        watch.forgetStand();
+    @Override public void learned(float[] left, float[] right) {
+        seat.set(left[3], right[3], left, right, g);
+        saveLevels();
+        detector.calibrate(left[3], right[3]);
     }
 
     @Override public void closeButtons() {

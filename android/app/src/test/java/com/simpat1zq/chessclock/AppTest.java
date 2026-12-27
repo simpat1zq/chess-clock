@@ -38,9 +38,9 @@ import java.util.concurrent.TimeUnit;
 @Config(sdk = 34, qualifiers = "w780dp-h360dp-land-xhdpi")
 public class AppTest {
     private static final float LEFT = 700, RIGHT = 1700, GONE = 40;
-    private Sensor magnet, gravity;
+    private Sensor magnet, gravity, gyro;
     private ActivityController<MainActivity> app;
-    private float lean = 65;
+    private float lean = 65, shake = 0.004f;
 
     @Before public void phone() {
         SensorManager m = (SensorManager) RuntimeEnvironment.getApplication().getSystemService(Context.SENSOR_SERVICE);
@@ -48,6 +48,8 @@ public class AppTest {
         gravity = ShadowSensor.newInstance(Sensor.TYPE_GRAVITY);
         shadowOf(m).addSensor(magnet);
         shadowOf(m).addSensor(gravity);
+        gyro = ShadowSensor.newInstance(Sensor.TYPE_GYROSCOPE);
+        shadowOf(m).addSensor(gyro);
         app = Robolectric.buildActivity(MainActivity.class).setup();
     }
 
@@ -60,6 +62,7 @@ public class AppTest {
             ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS);
             long ns = android.os.SystemClock.elapsedRealtimeNanos();
             shadowOf(m).sendSensorEventToListeners(event(gravity, ns, 0, 9.81f * gy, 9.81f * gz));
+            shadowOf(m).sendSensorEventToListeners(event(gyro, ns, shake, 0, 0));
             shadowOf(m).sendSensorEventToListeners(event(magnet, ns, 0, v * gy, v * gz, 0, 0, 0));
         }
     }
@@ -173,17 +176,75 @@ public class AppTest {
         assertEquals(Game.LEFT, game().active());
         assertEquals(0, game().moves(Game.LEFT));
         shot("6-lifted");
-        tap("Resume");
-        assertFalse(game().running());
-        assertTrue(shows("Put the phone back"));
+        assertFalse(shows("Resume"));
         field(RIGHT, 1000);
         assertTrue(shows("Paused. Left is next to move."));
         tap("Resume");
         assertTrue(game().running());
         assertEquals(Game.LEFT, game().active());
-        lean = 20;
-        field(RIGHT, 800);
+        field(RIGHT, 500);
+        lean = 55;
+        field(RIGHT, 600);
         assertFalse(game().running());
+    }
+
+    @Test public void noticesALiftThatReadsLikeAButton() {
+        setUp();
+        tap("Done");
+        field(RIGHT, 200);
+        tap("Start");
+        field(LEFT, 1000);
+        assertEquals(1, game().moves(Game.RIGHT) + game().moves(Game.LEFT));
+        // Held upright in the hand, with almost the left button's reading.
+        shake = 0.08f;
+        field(LEFT - 60, 1500);
+        assertTrue(shows("Paused. The phone was lifted out."));
+        assertEquals(1, game().moves(Game.LEFT));
+        // As long as it's in the hand, it can't be taken for seated.
+        field(LEFT, 3000);
+        assertFalse(shows("Resume"));
+    }
+
+    @Test public void linesTheButtonsUpAgainAfterReseating() throws Exception {
+        setUp();
+        tap("Done");
+        field(RIGHT, 200);
+        tap("Start");
+        field(RIGHT, 1000);
+        shake = 0.1f;
+        field(GONE, 1000);
+        assertFalse(game().running());
+        // Back in, but a few millimeters off, so both readings have moved.
+        shake = 0.004f;
+        field(2200, 1000);
+        assertTrue(shows("Paused. Press each button once"));
+        assertFalse(shows("Resume"));
+        shot("12-line-up");
+        field(1000, 500);
+        assertTrue(shows("Paused. Good. Now press the other button."));
+        field(2200, 500);
+        assertTrue(shows("Paused. Left is next to move."));
+        tap("Resume");
+        field(2200, 500);
+        field(1000, 300);
+        assertTrue(game().running());
+        assertEquals(1, game().moves(Game.LEFT));
+        assertEquals(Game.RIGHT, game().active());
+    }
+
+    @Test public void cantStartUntilTheReadingsMatch() {
+        setUp();
+        tap("Done");
+        app.pause();
+        app.resume();
+        field(1300, 1000);
+        assertTrue(shows("Press each button once"));
+        assertFalse(shows("Start"));
+        field(300, 400);
+        assertFalse(game().started());
+        field(1300, 600);
+        assertTrue(shows("Tap Start for Left"));
+        assertFalse(game().started());
     }
 
     @Test public void countsEveryFastPress() throws Exception {

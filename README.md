@@ -22,6 +22,9 @@ starts, and Android asks before installing one.
 phone out also pauses the game, and the lift isn't counted as a move. The app can
 be used without the printed clock by switching to **Screen taps** in Settings.
 
+If the phone goes back in a little differently, the readings shift. The app then asks
+for each button to be pressed once and lines itself up before the game can go on.
+
 The app uses only the part of the field that points straight up and down, so
 turning the clock on the table should not affect it.
 

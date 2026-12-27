@@ -52,6 +52,12 @@ final class RockerDetector {
     /** Forgets which side is down, as when the phone leaves the clock. */
     void forgetSide() { side = candidate = NONE; }
 
+    /** Follows small shifts of the readings without losing which side is down. */
+    void move(float leftValue, float rightValue) {
+        left = leftValue;
+        right = rightValue;
+    }
+
     /** -1 at the left reading, +1 at the right reading. */
     float position(float v) { return (v - (left + right) / 2f) / ((right - left) / 2f); }
 
@@ -60,7 +66,7 @@ final class RockerDetector {
         if (!calibrated || Float.isNaN(v)) return false;
         float pos = position(v);
         // Far outside both readings, the phone isn't in the clock, so it isn't a press.
-        int now = !HolderWatch.nearAButton(pos) ? NONE : pos < -DEAD_ZONE ? LEFT : pos > DEAD_ZONE ? RIGHT : NONE;
+        int now = Math.abs(pos) > 1.7f ? NONE : pos < -DEAD_ZONE ? LEFT : pos > DEAD_ZONE ? RIGHT : NONE;
         if (now == NONE || now == side) {
             candidate = NONE;
             return false;

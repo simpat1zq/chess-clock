@@ -8,7 +8,11 @@ import java.util.Locale;
 
 /** Learns what the magnet reads with each button down. */
 final class ButtonsPanel extends LinearLayout {
-    interface Host { void learned(float left, float right); void closeButtons(); }
+    interface Host {
+        /** Each is {x, y, z, vertical}. */
+        void learned(float[] left, float[] right);
+        void closeButtons();
+    }
 
     /** How long a button must hold still. */
     private static final long STILL_NS = 500_000_000L;
@@ -19,6 +23,8 @@ final class ButtonsPanel extends LinearLayout {
     /** 0: waiting for a tap. 1: reading left. 2: waiting for right. 3: done. */
     private int stage;
     private float left, sum, min, max;
+    private float[] leftField;
+    private final float[] field = new float[3];
     private int count;
     private long lastText, since;
     /** For the speed test once both buttons are known. */
@@ -104,11 +110,12 @@ final class ButtonsPanel extends LinearLayout {
     private void clear() {
         count = 0;
         sum = 0;
+        java.util.Arrays.fill(field, 0);
         min = Float.MAX_VALUE;
         max = -Float.MAX_VALUE;
     }
 
-    void reading(float v, long t) {
+    void reading(float v, float[] b, long t) {
         graph.add(v);
         if (t - lastText > 200_000_000L && (stage == 1 || stage == 2)) {
             lastText = t;
@@ -127,6 +134,7 @@ final class ButtonsPanel extends LinearLayout {
         }
         if (count++ == 0) since = t;
         sum += v;
+        for (int i = 0; i < 3; i++) field[i] += b[i];
         min = Math.min(min, v);
         max = Math.max(max, v);
         if (max - min > (stage == 1 ? 15 : Math.max(8, gap * 0.05f))) {
@@ -135,9 +143,11 @@ final class ButtonsPanel extends LinearLayout {
         }
         if (t - since < STILL_NS) return;
         float mean = sum / count;
+        float[] all = {field[0] / count, field[1] / count, field[2] / count, mean};
         clear();
         if (stage == 1) {
             left = mean;
+            leftField = all;
             stage = 2;
             graph.setMarks(left, Float.NaN);
             step.setText("2. Now press the RIGHT button all the way down.");
@@ -150,7 +160,7 @@ final class ButtonsPanel extends LinearLayout {
             presses = readings = 0;
             lastPress = fastest = rateStart = rate = 0;
             next.setText("Done");
-            host.learned(left, mean);
+            host.learned(leftField, all);
         }
     }
 }
