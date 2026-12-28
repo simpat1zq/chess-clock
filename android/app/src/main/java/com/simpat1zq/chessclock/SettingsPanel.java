@@ -11,6 +11,7 @@ final class SettingsPanel extends LinearLayout {
     interface Host {
         void closeSettings();
         void setUpButtons();
+        void record();
         void checkForUpdate();
         String updateLabel();
         boolean gameInProgress();
@@ -126,6 +127,8 @@ final class SettingsPanel extends LinearLayout {
             toggle("Pause when the phone is lifted out", o.pauseWhenLifted, () -> o.pauseWhenLifted = !o.pauseWhenLifted);
             LinearLayout setup = line("Clock buttons");
             setup.addView(Ui.button(getContext(), "Set up", false, v -> host.setUpButtons()), Ui.gap(getContext(), -2, 0));
+            LinearLayout log = line("Test log, about 5 minutes");
+            log.addView(Ui.button(getContext(), "Record", false, v -> host.record()), Ui.gap(getContext(), -2, 0));
         }
         LinearLayout update = line("Version " + host.build());
         update.addView(Ui.button(getContext(), host.updateLabel(), false, v -> host.checkForUpdate()),

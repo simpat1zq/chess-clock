@@ -268,6 +268,41 @@ public class AppTest {
         assertEquals(20, game().moves(Game.RIGHT));
     }
 
+    @Test public void recordsALogOfEveryStep() throws Exception {
+        tap("Settings: 5 + 3");
+        tap("Record");
+        shot("13-record");
+        for (int i = 1; i <= 14; i++) {
+            assertTrue("Step " + i, shows("Step " + i + " of 14"));
+            tap("Go");
+            field(LEFT, 3000);
+            if (i == 9) shot("14-recording");
+            for (int s = 0; s < 21 && !shows("Go") && !shows("Done"); s++) field(LEFT, 1000);
+        }
+        assertTrue(shows("Done"));
+        shot("15-recorded");
+        File f = new File(app.get().getCacheDir(), "chess-clock-log.zip");
+        int begins = 0, ends = 0, fields = 0, turns = 0;
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(f);
+             java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                     z.getInputStream(z.getEntry("chess-clock-log.csv"))))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                if (l.contains(",STEP,begin,")) begins++;
+                if (l.contains(",STEP,end,")) ends++;
+                if (l.contains(",MU,")) {
+                    fields++;
+                    assertEquals(l, 8, l.split(",").length);
+                }
+                if (l.contains(",GY,")) turns++;
+            }
+        }
+        assertEquals(14, begins);
+        assertEquals(14, ends);
+        assertTrue("readings " + fields, fields > 17_000 && turns == fields);
+        tap("Done");
+        assertTrue(shows("Settings: 5 + 3"));
+    }
+
     @Test public void aButtonPressStartsTheGame() {
         setUp();
         tap("Done");

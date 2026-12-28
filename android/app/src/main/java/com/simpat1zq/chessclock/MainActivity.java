@@ -24,7 +24,7 @@ import android.widget.TextView;
 
 /** The chess clock. The printed clock's buttons move a magnet, which the phone's compass sensor reads. */
 public class MainActivity extends Activity
-        implements SensorEventListener, SettingsPanel.Host, ButtonsPanel.Host {
+        implements SensorEventListener, SettingsPanel.Host, ButtonsPanel.Host, RecordPanel.Host {
     private static final int READY = 0, RUNNING = 1, PAUSED = 2, OVER = 3;
     /** A press after the lift began, or just before, was the lifting and not a move. */
     private static final long LIFT_MS = 300;
@@ -59,6 +59,7 @@ public class MainActivity extends Activity
     private LinearLayout bar, adjustBar;
     private SettingsPanel settings;
     private ButtonsPanel buttons;
+    private RecordPanel recorder;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -107,12 +108,14 @@ public class MainActivity extends Activity
         if (magnet != null) sensors.registerListener(this, magnet, 5000);
         if (gravity != null) sensors.registerListener(this, gravity, 20000);
         if (gyro != null) sensors.registerListener(this, gyro, 10000);
+        if (recorder != null) recorder.carryOn();
         updater.onResume();
     }
 
     @Override protected void onPause() {
         super.onPause();
         sensors.unregisterListener(this);
+        if (recorder != null) recorder.hold();
         saveLevels();
         detector.forgetSide();
         seat.restart();
@@ -147,7 +150,8 @@ public class MainActivity extends Activity
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (buttons != null) closeButtons();
+        if (recorder != null) recorder.close();
+        else if (buttons != null) closeButtons();
         else if (settings != null) closeSettings();
         else if (state == RUNNING) pause(false);
         else super.onBackPressed();
@@ -160,6 +164,7 @@ public class MainActivity extends Activity
     // --- sensors ----------------------------------------------------------
 
     @Override public void onSensorChanged(SensorEvent e) {
+        if (recorder != null) return;
         if (gravity != null && e.sensor.getType() == gravity.getType()) {
             float k = haveGravity && gravity.getType() == Sensor.TYPE_ACCELEROMETER ? 0.1f : 1f;
             for (int i = 0; i < 3; i++) g[i] += k * (e.values[i] - g[i]);
@@ -499,6 +504,22 @@ public class MainActivity extends Activity
         else if (gravity == null) buttons.fail("This phone has no motion sensor, so it can't read the buttons.");
         root.addView(buttons, new FrameLayout.LayoutParams(-1, -1));
     }
+
+    @Override public void record() {
+        closeSettings();
+        recorder = new RecordPanel(this, "app " + updater.installedVersion() + ", buttons " + seat.save(), this);
+        root.addView(recorder, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    @Override public void closeRecorder() {
+        root.removeView(recorder);
+        recorder = null;
+        detector.forgetSide();
+        seat.restart();
+        refresh();
+    }
+
+    @Override public void beep() { play(lowSound); }
 
     @Override public void learned(float[] left, float[] right) {
         seat.set(left[3], right[3], left, right, g);
